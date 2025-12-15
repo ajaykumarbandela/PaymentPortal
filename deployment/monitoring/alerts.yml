@@ -1,0 +1,245 @@
+groups:
+  - name: service_health
+    interval: 30s
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~".*-service"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "{{ $labels.job }} has been down for more than 2 minutes"
+
+      - alert: HighErrorRate
+        expr: |
+          (
+            rate(http_requests_total{status=~"5.."}[5m])
+            /
+            rate(http_requests_total[5m])
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High error rate on {{ $labels.service }}"
+          description: "Error rate is {{ $value | humanizePercentage }} on {{ $labels.service }}"
+
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le, service)
+          ) > 1
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High latency on {{ $labels.service }}"
+          description: "95th percentile latency is {{ $value }}s on {{ $labels.service }}"
+
+  - name: resource_usage
+    interval: 1m
+    rules:
+      - alert: HighCPUUsage
+        expr: |
+          (
+            sum(rate(container_cpu_usage_seconds_total[5m])) by (pod, namespace)
+            /
+            sum(container_spec_cpu_quota/container_spec_cpu_period) by (pod, namespace)
+          ) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High CPU usage on {{ $labels.pod }}"
+          description: "CPU usage is {{ $value | humanizePercentage }} on {{ $labels.pod }}"
+
+      - alert: HighMemoryUsage
+        expr: |
+          (
+            container_memory_usage_bytes / container_spec_memory_limit_bytes
+          ) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High memory usage on {{ $labels.pod }}"
+          description: "Memory usage is {{ $value | humanizePercentage }} on {{ $labels.pod }}"
+
+      - alert: PodRestartingFrequently
+        expr: rate(kube_pod_container_status_restarts_total[1h]) > 5
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Pod {{ $labels.pod }} is restarting frequently"
+          description: "Pod {{ $labels.pod }} has restarted {{ $value }} times in the last hour"
+
+  - name: database
+    interval: 1m
+    rules:
+      - alert: PostgreSQLDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "PostgreSQL is down"
+          description: "PostgreSQL database is not responding"
+
+      - alert: HighDatabaseConnections
+        expr: |
+          (
+            sum(pg_stat_activity_count) by (datname)
+            /
+            pg_settings_max_connections
+          ) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High database connections"
+          description: "Database {{ $labels.datname }} is using {{ $value | humanizePercentage }} of max connections"
+
+      - alert: LongRunningQueries
+        expr: pg_stat_activity_max_tx_duration > 300
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Long running database queries detected"
+          description: "Query has been running for {{ $value }}s"
+
+      - alert: DatabaseReplicationLag
+        expr: pg_replication_lag > 30
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Database replication lag detected"
+          description: "Replication lag is {{ $value }}s"
+
+  - name: redis
+    interval: 1m
+    rules:
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Redis is down"
+          description: "Redis cache is not responding"
+
+      - alert: HighRedisMemoryUsage
+        expr: |
+          (
+            redis_memory_used_bytes / redis_memory_max_bytes
+          ) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High Redis memory usage"
+          description: "Redis is using {{ $value | humanizePercentage }} of max memory"
+
+      - alert: RedisConnectionsHigh
+        expr: redis_connected_clients > 1000
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High number of Redis connections"
+          description: "Redis has {{ $value }} active connections"
+
+      - alert: RedisRejectedConnections
+        expr: rate(redis_rejected_connections_total[1m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Redis is rejecting connections"
+          description: "Redis rejected {{ $value }} connections per second"
+
+  - name: payment_processing
+    interval: 30s
+    rules:
+      - alert: HighPaymentFailureRate
+        expr: |
+          (
+            rate(payment_transactions_total{status="failed"}[5m])
+            /
+            rate(payment_transactions_total[5m])
+          ) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+          team: payments
+        annotations:
+          summary: "High payment failure rate"
+          description: "Payment failure rate is {{ $value | humanizePercentage }}"
+
+      - alert: PaymentProcessingSlowdown
+        expr: |
+          histogram_quantile(0.95,
+            rate(payment_processing_duration_seconds_bucket[5m])
+          ) > 5
+        for: 10m
+        labels:
+          severity: warning
+          team: payments
+        annotations:
+          summary: "Payment processing is slow"
+          description: "95th percentile processing time is {{ $value }}s"
+
+      - alert: WebhookProcessingBacklog
+        expr: webhook_queue_size > 1000
+        for: 10m
+        labels:
+          severity: warning
+          team: payments
+        annotations:
+          summary: "Webhook processing backlog"
+          description: "Webhook queue has {{ $value }} pending items"
+
+  - name: business_metrics
+    interval: 1m
+    rules:
+      - alert: RefundRateSpike
+        expr: |
+          (
+            rate(refunds_total[1h])
+            /
+            rate(payments_total[1h])
+          ) > 0.2
+        for: 30m
+        labels:
+          severity: warning
+          team: finance
+        annotations:
+          summary: "Unusual refund rate detected"
+          description: "Refund rate is {{ $value | humanizePercentage }} in the last hour"
+
+      - alert: LowTransactionVolume
+        expr: rate(payments_total[1h]) < 10
+        for: 30m
+        labels:
+          severity: info
+          team: business
+        annotations:
+          summary: "Low transaction volume"
+          description: "Only {{ $value }} transactions per second in the last hour"

@@ -1,0 +1,328 @@
+version: '3.9'
+
+services:
+  # Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: extrahand-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: extrahand
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secure_password}
+      POSTGRES_DB: extrahand_admin
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deployment/scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U extrahand']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - extrahand-network
+
+  # Redis Cache & Queue
+  redis:
+    image: redis:7-alpine
+    container_name: extrahand-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --appendonly yes
+      --appendfsync everysec
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - extrahand-network
+
+  # Auth Service
+  auth-service:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.auth-service
+    container_name: auth-service
+    restart: unless-stopped
+    ports:
+      - '5001:5001'
+    environment:
+      - PORT=5001
+      - NODE_ENV=${NODE_ENV:-development}
+      - DATABASE_URL=postgresql://extrahand:${POSTGRES_PASSWORD:-secure_password}@postgres:5432/extrahand_admin
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_EXPIRES_IN=7d
+      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:3000}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - RATE_LIMIT_WINDOW_MS=900000
+      - RATE_LIMIT_MAX_REQUESTS=100
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - extrahand-network
+    healthcheck:
+      test: ['CMD', 'node', '-e', 'require(\"http\").get(\"http://localhost:5001/health\")']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Payments Service
+  payments-service:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.service
+      args:
+        SERVICE_NAME: payments-service
+        SERVICE_PORT: 5002
+    container_name: payments-service
+    restart: unless-stopped
+    ports:
+      - '5002:5002'
+    environment:
+      - PORT=5002
+      - NODE_ENV=${NODE_ENV:-development}
+      - DATABASE_URL=postgresql://extrahand:${POSTGRES_PASSWORD:-secure_password}@postgres:5432/extrahand_admin
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=${JWT_SECRET}
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:3000}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - extrahand-network
+
+  # Refunds Service
+  refunds-service:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.service
+      args:
+        SERVICE_NAME: refunds-service
+        SERVICE_PORT: 5003
+    container_name: refunds-service
+    restart: unless-stopped
+    ports:
+      - '5003:5003'
+    environment:
+      - PORT=5003
+      - NODE_ENV=${NODE_ENV:-development}
+      - DATABASE_URL=postgresql://extrahand:${POSTGRES_PASSWORD:-secure_password}@postgres:5432/extrahand_admin
+      - REDIS_HOST=redis
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - extrahand-network
+
+  # Settlements Service
+  settlements-service:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.service
+      args:
+        SERVICE_NAME: settlements-service
+        SERVICE_PORT: 5004
+    container_name: settlements-service
+    restart: unless-stopped
+    ports:
+      - '5004:5004'
+    environment:
+      - PORT=5004
+      - NODE_ENV=${NODE_ENV:-development}
+      - DATABASE_URL=postgresql://extrahand:${POSTGRES_PASSWORD:-secure_password}@postgres:5432/extrahand_admin
+      - REDIS_HOST=redis
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - extrahand-network
+
+  # Reporting Service
+  reporting-service:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.service
+      args:
+        SERVICE_NAME: reporting-service
+        SERVICE_PORT: 5005
+    container_name: reporting-service
+    restart: unless-stopped
+    ports:
+      - '5005:5005'
+    environment:
+      - PORT=5005
+      - NODE_ENV=${NODE_ENV:-development}
+      - DATABASE_URL=postgresql://extrahand:${POSTGRES_PASSWORD:-secure_password}@postgres:5432/extrahand_admin
+      - REDIS_HOST=redis
+      - JWT_SECRET=${JWT_SECRET}
+      - APP_URL=${APP_URL:-http://localhost:5005}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - extrahand-network
+
+  # Webhook Service
+  webhook-service:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.service
+      args:
+        SERVICE_NAME: webhook-service
+        SERVICE_PORT: 5006
+    container_name: webhook-service
+    restart: unless-stopped
+    ports:
+      - '5006:5006'
+    environment:
+      - PORT=5006
+      - NODE_ENV=${NODE_ENV:-development}
+      - DATABASE_URL=postgresql://extrahand:${POSTGRES_PASSWORD:-secure_password}@postgres:5432/extrahand_admin
+      - REDIS_HOST=redis
+      - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - extrahand-network
+
+  # Admin UI
+  admin-ui:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.admin-ui
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5001}
+    container_name: admin-ui
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+    environment:
+      - NODE_ENV=${NODE_ENV:-development}
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:5001}
+    depends_on:
+      - auth-service
+      - payments-service
+    networks:
+      - extrahand-network
+
+  # Prometheus Monitoring
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: unless-stopped
+    ports:
+      - '9090:9090'
+    volumes:
+      - ./deployment/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./deployment/monitoring/alerts.yml:/etc/prometheus/alerts.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--web.enable-lifecycle'
+    networks:
+      - extrahand-network
+
+  # Grafana Dashboards
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: unless-stopped
+    ports:
+      - '3001:3000'
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_INSTALL_PLUGINS=redis-datasource
+    volumes:
+      - ./deployment/monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./deployment/monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - extrahand-network
+
+  # Node Exporter (for system metrics)
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    restart: unless-stopped
+    ports:
+      - '9100:9100'
+    networks:
+      - extrahand-network
+
+  # Redis Exporter (for Redis metrics)
+  redis-exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: redis-exporter
+    restart: unless-stopped
+    ports:
+      - '9121:9121'
+    environment:
+      - REDIS_ADDR=redis:6379
+    depends_on:
+      - redis
+    networks:
+      - extrahand-network
+
+  # Postgres Exporter (for database metrics)
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:latest
+    container_name: postgres-exporter
+    restart: unless-stopped
+    ports:
+      - '9187:9187'
+    environment:
+      - DATA_SOURCE_NAME=postgresql://extrahand:${POSTGRES_PASSWORD:-secure_password}@postgres:5432/extrahand_admin?sslmode=disable
+    depends_on:
+      - postgres
+    networks:
+      - extrahand-network
+
+networks:
+  extrahand-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local

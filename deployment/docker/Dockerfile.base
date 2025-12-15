@@ -1,0 +1,20 @@
+# Base image for all Node.js services
+FROM node:20-alpine AS base
+
+# Install dependencies for native modules
+RUN apk add --no-cache \
+    python3 \
+    make \
+    g++ \
+    cairo-dev \
+    jpeg-dev \
+    pango-dev \
+    giflib-dev
+
+WORKDIR /app
+
+# Install pnpm for faster package management
+RUN npm install -g pnpm
+
+# Security: Create non-root user
+RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001

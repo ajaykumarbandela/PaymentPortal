@@ -1,0 +1,72 @@
+# Generic Dockerfile for all microservices
+# Usage: docker build --build-arg SERVICE_NAME=payments-service --build-arg SERVICE_PORT=5002
+
+ARG SERVICE_NAME
+ARG SERVICE_PORT
+
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Copy workspace files
+COPY package*.json ./
+COPY services/shared/package*.json ./services/shared/
+COPY services/${SERVICE_NAME}/package*.json ./services/${SERVICE_NAME}/
+
+# Install dependencies
+RUN npm install -w services/shared -w services/${SERVICE_NAME}
+
+# Copy source code
+COPY services/shared ./services/shared
+COPY services/${SERVICE_NAME} ./services/${SERVICE_NAME}
+COPY prisma ./prisma
+
+# Build shared library
+WORKDIR /app/services/shared
+RUN npm run build
+
+# Build service
+WORKDIR /app/services/${SERVICE_NAME}
+RUN npm run build
+
+# Generate Prisma Client
+WORKDIR /app
+RUN npx prisma generate
+
+# Production stage
+FROM node:20-alpine AS production
+
+ARG SERVICE_NAME
+ARG SERVICE_PORT
+
+WORKDIR /app
+
+# Install production dependencies only
+COPY package*.json ./
+COPY services/shared/package*.json ./services/shared/
+COPY services/${SERVICE_NAME}/package*.json ./services/${SERVICE_NAME}/
+
+RUN npm install --production -w services/shared -w services/${SERVICE_NAME}
+
+# Copy built files
+COPY --from=builder /app/services/shared/dist ./services/shared/dist
+COPY --from=builder /app/services/shared/package.json ./services/shared/
+COPY --from=builder /app/services/${SERVICE_NAME}/dist ./services/${SERVICE_NAME}/dist
+COPY --from=builder /app/services/${SERVICE_NAME}/package.json ./services/${SERVICE_NAME}/
+COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder /app/prisma ./prisma
+
+# Create non-root user
+RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001
+RUN chown -R nodejs:nodejs /app
+USER nodejs
+
+WORKDIR /app/services/${SERVICE_NAME}
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+  CMD node -e "require('http').get('http://localhost:${SERVICE_PORT}/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"
+
+EXPOSE ${SERVICE_PORT}
+
+CMD ["node", "dist/server.js"]

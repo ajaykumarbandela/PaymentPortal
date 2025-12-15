@@ -1,0 +1,1 @@
+{"version":3,"file":"audit-log.d.ts","sourceRoot":"","sources":["../../src/middleware/audit-log.ts"],"names":[],"mappings":"AAAA,OAAO,EAAE,OAAO,EAAE,QAAQ,EAAE,YAAY,EAAE,MAAM,SAAS,CAAC;AAG1D;;;GAGG;AACH,eAAO,MAAM,kBAAkB,GAAI,KAAK,OAAO,EAAE,KAAK,QAAQ,EAAE,MAAM,YAAY,SAgDjF,CAAC;AAEF;;GAEG;AACH,eAAO,MAAM,WAAW,GAAI,QAAQ,MAAM,EAAE,SAAS,GAAG,EAAE,KAAK,OAAO,SAcrE,CAAC"}

@@ -1,0 +1,308 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database (Neon DB locally for development)
+  postgres:
+    image: postgres:16-alpine
+    container_name: extrahand-postgres
+    environment:
+      POSTGRES_USER: extrahand_admin
+      POSTGRES_PASSWORD: secure_password
+      POSTGRES_DB: extrahand_admin
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U extrahand_admin']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis (for caching and BullMQ)
+  redis:
+    image: redis:7-alpine
+    container_name: extrahand-redis
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Auth Service (Port 5001)
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    container_name: auth-service
+    ports:
+      - '5001:5001'
+    environment:
+      PORT: 5001
+      NODE_ENV: development
+      SERVICE_NAME: auth-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      JWT_EXPIRES_IN: 7d
+      CORS_ORIGIN: http://localhost:3002
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Payments Service (Port 5002)
+  payments-service:
+    build:
+      context: .
+      dockerfile: services/payments-service/Dockerfile
+    container_name: payments-service
+    ports:
+      - '5002:5002'
+    environment:
+      PORT: 5002
+      NODE_ENV: development
+      SERVICE_NAME: payments-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      CORS_ORIGIN: http://localhost:3002
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Refunds Service (Port 5003)
+  refunds-service:
+    build:
+      context: .
+      dockerfile: services/refunds-service/Dockerfile
+    container_name: refunds-service
+    ports:
+      - '5003:5003'
+    environment:
+      PORT: 5003
+      NODE_ENV: development
+      SERVICE_NAME: refunds-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      CORS_ORIGIN: http://localhost:3002
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Webhook Service (Port 5006)
+  webhook-service:
+    build:
+      context: .
+      dockerfile: services/webhook-service/Dockerfile
+    container_name: webhook-service
+    ports:
+      - '5006:5006'
+    environment:
+      PORT: 5006
+      NODE_ENV: development
+      SERVICE_NAME: webhook-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Settlements Service (Port 5004)
+  settlements-service:
+    build:
+      context: .
+      dockerfile: services/settlements-service/Dockerfile
+    container_name: settlements-service
+    ports:
+      - '5004:5004'
+    environment:
+      PORT: 5004
+      NODE_ENV: development
+      SERVICE_NAME: settlements-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      CORS_ORIGIN: http://localhost:3002
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Reporting Service (Port 5005)
+  reporting-service:
+    build:
+      context: .
+      dockerfile: services/reporting-service/Dockerfile
+    container_name: reporting-service
+    ports:
+      - '5005:5005'
+    environment:
+      PORT: 5005
+      NODE_ENV: development
+      SERVICE_NAME: reporting-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      CORS_ORIGIN: http://localhost:3002
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Webhook Worker (Background Job Processor)
+  webhook-worker:
+    build:
+      context: .
+      dockerfile: services/webhook-service/Dockerfile
+    container_name: webhook-worker
+    command: ['npm', 'run', 'worker']
+    environment:
+      NODE_ENV: development
+      SERVICE_NAME: webhook-worker
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Payouts Service (Port 5008)
+  payouts-service:
+    build:
+      context: .
+      dockerfile: services/payouts-service/Dockerfile
+    container_name: payouts-service
+    ports:
+      - '5008:5008'
+    environment:
+      PORT: 5008
+      NODE_ENV: development
+      SERVICE_NAME: payouts-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      CORS_ORIGIN: http://localhost:3002
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # WebSocket Service (Port 5009)
+  websocket-service:
+    build:
+      context: .
+      dockerfile: services/websocket-service/Dockerfile
+    container_name: websocket-service
+    ports:
+      - '5009:5009'
+    environment:
+      PORT: 5009
+      NODE_ENV: development
+      SERVICE_NAME: websocket-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      CORS_ORIGIN: http://localhost:3002
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # API Keys Service (Port 5010)
+  apikeys-service:
+    build:
+      context: .
+      dockerfile: services/apikeys-service/Dockerfile
+    container_name: apikeys-service
+    ports:
+      - '5010:5010'
+    environment:
+      PORT: 5010
+      NODE_ENV: development
+      SERVICE_NAME: apikeys-service
+      DATABASE_URL: postgresql://extrahand_admin:secure_password@postgres:5432/extrahand_admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      CORS_ORIGIN: http://localhost:3002
+      LOG_LEVEL: info
+      RATE_LIMIT_WINDOW_MS: 900000
+      RATE_LIMIT_MAX_REQUESTS: 100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

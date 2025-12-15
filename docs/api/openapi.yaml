@@ -1,0 +1,1404 @@
+openapi: 3.1.0
+info:
+  title: ExtraHand Admin Portal API
+  description: |
+    Complete API documentation for ExtraHand Admin Portal microservices.
+    
+    ## Authentication
+    All endpoints except `/health` and `/api/auth/login` require a valid JWT token.
+    Include the token in the `Authorization` header as `Bearer <token>`.
+    
+    ## Rate Limiting
+    - Public endpoints: 100 requests/minute
+    - Authenticated endpoints: 1000 requests/minute
+    - Admin endpoints: 500 requests/minute
+    - Webhook endpoints: 60 requests/minute
+    
+    ## Error Responses
+    All errors follow a standard format:
+    ```json
+    {
+      "success": false,
+      "error": {
+        "code": "ERROR_CODE",
+        "message": "Human readable message",
+        "details": {}
+      }
+    }
+    ```
+  version: 1.0.0
+  contact:
+    name: ExtraHand Support
+    email: support@extrahand.com
+  license:
+    name: MIT
+
+servers:
+  - url: http://localhost:5000/api
+    description: Development Gateway
+  - url: https://api.extrahand.com
+    description: Production
+
+tags:
+  - name: Authentication
+    description: User authentication and authorization
+  - name: Payments
+    description: Payment order creation and capture
+  - name: Refunds
+    description: Refund processing and management
+  - name: Settlements
+    description: Settlement reconciliation
+  - name: Payouts
+    description: Vendor payout management
+  - name: Disputes
+    description: Payment dispute handling
+  - name: Reports
+    description: Financial report generation
+  - name: Webhooks
+    description: Razorpay webhook handling
+  - name: Users
+    description: User management
+  - name: API Keys
+    description: API key management
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token
+
+  schemas:
+    # Common Schemas
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 100
+        totalPages:
+          type: integer
+          example: 5
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: "VALIDATION_ERROR"
+            message:
+              type: string
+              example: "Invalid request parameters"
+            details:
+              type: object
+
+    # Auth Schemas
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          example: "admin@extrahand.com"
+        password:
+          type: string
+          minLength: 8
+          example: "SecurePass123"
+
+    LoginResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            accessToken:
+              type: string
+            refreshToken:
+              type: string
+            expiresIn:
+              type: integer
+              example: 900
+
+    RegisterRequest:
+      type: object
+      required:
+        - email
+        - password
+        - name
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+        name:
+          type: string
+        role:
+          type: string
+          enum: [super_admin, finance, operations, viewer]
+          default: viewer
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [super_admin, finance, operations, viewer]
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    # Payment Schemas
+    CreateOrderRequest:
+      type: object
+      required:
+        - customerId
+        - amountPaise
+        - currency
+      properties:
+        customerId:
+          type: string
+          description: Customer ID in ExtraHand system
+        amountPaise:
+          type: integer
+          minimum: 100
+          description: Amount in paise (100 paise = ₹1)
+        currency:
+          type: string
+          enum: [INR]
+          default: INR
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        notes:
+          type: object
+          additionalProperties: true
+
+    OrderItem:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        quantity:
+          type: integer
+        pricePaise:
+          type: integer
+
+    CreateOrderResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            order:
+              $ref: '#/components/schemas/Order'
+            razorpayOrderId:
+              type: string
+            razorpayKeyId:
+              type: string
+
+    CapturePaymentRequest:
+      type: object
+      required:
+        - razorpayOrderId
+        - razorpayPaymentId
+        - razorpaySignature
+      properties:
+        razorpayOrderId:
+          type: string
+          example: "order_xxx"
+        razorpayPaymentId:
+          type: string
+          example: "pay_xxx"
+        razorpaySignature:
+          type: string
+
+    Order:
+      type: object
+      properties:
+        id:
+          type: string
+        orderId:
+          type: string
+        customerId:
+          type: string
+        amountPaise:
+          type: integer
+        currency:
+          type: string
+        status:
+          type: string
+          enum: [pending, paid, failed, refunded]
+        createdAt:
+          type: string
+          format: date-time
+
+    Payment:
+      type: object
+      properties:
+        id:
+          type: string
+        orderId:
+          type: string
+        razorpayPaymentId:
+          type: string
+        amountPaise:
+          type: integer
+        feePaise:
+          type: integer
+        gstPaise:
+          type: integer
+        netAmountPaise:
+          type: integer
+        method:
+          type: string
+          enum: [card, upi, netbanking, wallet]
+        status:
+          type: string
+          enum: [created, authorized, captured, failed, refunded]
+        capturedAt:
+          type: string
+          format: date-time
+
+    # Refund Schemas
+    CreateRefundRequest:
+      type: object
+      required:
+        - paymentId
+        - reason
+      properties:
+        paymentId:
+          type: string
+        amountPaise:
+          type: integer
+          description: Optional. If not provided, full refund is processed.
+        reason:
+          type: string
+        notes:
+          type: object
+
+    Refund:
+      type: object
+      properties:
+        id:
+          type: string
+        paymentId:
+          type: string
+        razorpayRefundId:
+          type: string
+        amountPaise:
+          type: integer
+        status:
+          type: string
+          enum: [pending, approved, rejected, processed, failed]
+        reason:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    ApproveRefundRequest:
+      type: object
+      properties:
+        approvalNotes:
+          type: string
+
+    RejectRefundRequest:
+      type: object
+      required:
+        - rejectionReason
+      properties:
+        rejectionReason:
+          type: string
+
+    # Settlement Schemas
+    Settlement:
+      type: object
+      properties:
+        id:
+          type: string
+        razorpaySettlementId:
+          type: string
+        amountPaise:
+          type: integer
+        feePaise:
+          type: integer
+        taxPaise:
+          type: integer
+        status:
+          type: string
+          enum: [pending, processed, reconciled, failed]
+        settledAt:
+          type: string
+          format: date-time
+        utr:
+          type: string
+          description: Unique Transaction Reference
+
+    ReconcileRequest:
+      type: object
+      properties:
+        fromDate:
+          type: string
+          format: date
+        toDate:
+          type: string
+          format: date
+
+    # Payout Schemas
+    CreatePayoutRequest:
+      type: object
+      required:
+        - vendorId
+        - amountPaise
+        - accountNumber
+        - ifscCode
+      properties:
+        vendorId:
+          type: string
+        amountPaise:
+          type: integer
+          minimum: 10000
+        accountNumber:
+          type: string
+        ifscCode:
+          type: string
+          pattern: '^[A-Z]{4}0[A-Z0-9]{6}$'
+        mode:
+          type: string
+          enum: [IMPS, NEFT, RTGS]
+          default: IMPS
+        narration:
+          type: string
+
+    Payout:
+      type: object
+      properties:
+        id:
+          type: string
+        vendorId:
+          type: string
+        razorpayPayoutId:
+          type: string
+        amountPaise:
+          type: integer
+        status:
+          type: string
+          enum: [pending, approved, processing, processed, failed, reversed]
+        mode:
+          type: string
+        utr:
+          type: string
+        processedAt:
+          type: string
+          format: date-time
+
+    # Dispute Schemas
+    Dispute:
+      type: object
+      properties:
+        id:
+          type: string
+        paymentId:
+          type: string
+        razorpayDisputeId:
+          type: string
+        amountPaise:
+          type: integer
+        reason:
+          type: string
+        status:
+          type: string
+          enum: [open, under_review, won, lost, closed]
+        phase:
+          type: string
+          enum: [chargeback, pre_arbitration, arbitration]
+        respondBy:
+          type: string
+          format: date-time
+
+    DisputeResponse:
+      type: object
+      required:
+        - responseType
+      properties:
+        responseType:
+          type: string
+          enum: [accept, contest]
+        contestReason:
+          type: string
+        evidenceIds:
+          type: array
+          items:
+            type: string
+
+    # Report Schemas
+    Report:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [daily_summary, monthly_summary, gst_report, commission_report, refund_report]
+        status:
+          type: string
+          enum: [pending, generating, completed, failed]
+        format:
+          type: string
+          enum: [pdf, csv, xlsx]
+        downloadUrl:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    GenerateReportRequest:
+      type: object
+      required:
+        - type
+        - fromDate
+        - toDate
+      properties:
+        type:
+          type: string
+          enum: [daily_summary, monthly_summary, gst_report, commission_report, refund_report]
+        fromDate:
+          type: string
+          format: date
+        toDate:
+          type: string
+          format: date
+        format:
+          type: string
+          enum: [pdf, csv, xlsx]
+          default: pdf
+
+    # API Key Schemas
+    APIKey:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        keyPrefix:
+          type: string
+          example: "eh_prod_xxxxx"
+        permissions:
+          type: array
+          items:
+            type: string
+        rateLimit:
+          type: integer
+        isActive:
+          type: boolean
+        lastUsedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+
+    CreateAPIKeyRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        rateLimit:
+          type: integer
+          default: 1000
+        expiresInDays:
+          type: integer
+          default: 365
+
+  responses:
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: "UNAUTHORIZED"
+              message: "Authentication required"
+
+    Forbidden:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: "FORBIDDEN"
+              message: "You do not have permission to perform this action"
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: "NOT_FOUND"
+              message: "Resource not found"
+
+    ValidationError:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error:
+              code: "VALIDATION_ERROR"
+              message: "Invalid request parameters"
+              details:
+                errors:
+                  - field: "email"
+                    message: "Invalid email format"
+
+paths:
+  # Health Check
+  /health:
+    get:
+      summary: Health check
+      tags: [Health]
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "healthy"
+                  service:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+
+  # Authentication Endpoints
+  /auth/register:
+    post:
+      summary: Register new user
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          description: Email already exists
+
+  /auth/login:
+    post:
+      summary: Login user
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Invalid credentials
+
+  /auth/refresh:
+    post:
+      summary: Refresh access token
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Token refreshed
+        '401':
+          description: Invalid refresh token
+
+  /auth/logout:
+    post:
+      summary: Logout user
+      tags: [Authentication]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Logged out successfully
+
+  # Payment Endpoints
+  /orders:
+    post:
+      summary: Create payment order
+      tags: [Payments]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+      responses:
+        '201':
+          description: Order created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateOrderResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /payments/capture:
+    post:
+      summary: Capture payment after Razorpay checkout
+      tags: [Payments]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CapturePaymentRequest'
+      responses:
+        '200':
+          description: Payment captured
+        '400':
+          description: Payment verification failed
+
+  /payments:
+    get:
+      summary: List payments
+      tags: [Payments]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [created, authorized, captured, failed, refunded]
+        - name: method
+          in: query
+          schema:
+            type: string
+            enum: [card, upi, netbanking, wallet]
+        - name: fromDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: List of payments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      payments:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Payment'
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+
+  /payments/{id}:
+    get:
+      summary: Get payment by ID
+      tags: [Payments]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Payment details
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /payments/stats:
+    get:
+      summary: Get payment statistics
+      tags: [Payments]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: fromDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Payment statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      totalPayments:
+                        type: integer
+                      capturedPayments:
+                        type: integer
+                      totalAmountPaise:
+                        type: integer
+                      totalFeePaise:
+                        type: integer
+                      totalGstPaise:
+                        type: integer
+
+  # Refund Endpoints
+  /refunds:
+    get:
+      summary: List refunds
+      tags: [Refunds]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, approved, rejected, processed, failed]
+      responses:
+        '200':
+          description: List of refunds
+
+    post:
+      summary: Create refund request
+      tags: [Refunds]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRefundRequest'
+      responses:
+        '201':
+          description: Refund request created
+
+  /refunds/{id}:
+    get:
+      summary: Get refund by ID
+      tags: [Refunds]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Refund details
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /refunds/{id}/approve:
+    post:
+      summary: Approve refund (Finance/Admin only)
+      tags: [Refunds]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveRefundRequest'
+      responses:
+        '200':
+          description: Refund approved
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /refunds/{id}/reject:
+    post:
+      summary: Reject refund (Finance/Admin only)
+      tags: [Refunds]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectRefundRequest'
+      responses:
+        '200':
+          description: Refund rejected
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # Settlement Endpoints
+  /settlements:
+    get:
+      summary: List settlements
+      tags: [Settlements]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of settlements
+
+  /settlements/{id}:
+    get:
+      summary: Get settlement by ID
+      tags: [Settlements]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Settlement details
+
+  /settlements/reconcile:
+    post:
+      summary: Reconcile settlements
+      tags: [Settlements]
+      security:
+        - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconcileRequest'
+      responses:
+        '200':
+          description: Reconciliation started
+
+  /settlements/export:
+    get:
+      summary: Export settlements
+      tags: [Settlements]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [csv, xlsx]
+        - name: fromDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Export file
+
+  # Payout Endpoints
+  /payouts:
+    get:
+      summary: List payouts
+      tags: [Payouts]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of payouts
+
+    post:
+      summary: Create payout request
+      tags: [Payouts]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePayoutRequest'
+      responses:
+        '201':
+          description: Payout created
+
+  /payouts/{id}:
+    get:
+      summary: Get payout by ID
+      tags: [Payouts]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Payout details
+
+  /payouts/{id}/approve:
+    post:
+      summary: Approve payout
+      tags: [Payouts]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Payout approved
+
+  # Dispute Endpoints
+  /disputes:
+    get:
+      summary: List disputes
+      tags: [Disputes]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of disputes
+
+    post:
+      summary: Create dispute
+      tags: [Disputes]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Dispute created
+
+  /disputes/{id}:
+    get:
+      summary: Get dispute by ID
+      tags: [Disputes]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Dispute details
+
+    patch:
+      summary: Update dispute
+      tags: [Disputes]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Dispute updated
+
+  /disputes/{id}/respond:
+    post:
+      summary: Submit dispute response
+      tags: [Disputes]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DisputeResponse'
+      responses:
+        '200':
+          description: Response submitted
+
+  /disputes/{id}/evidence:
+    post:
+      summary: Upload dispute evidence
+      tags: [Disputes]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                description:
+                  type: string
+      responses:
+        '200':
+          description: Evidence uploaded
+
+  # Report Endpoints
+  /reports:
+    get:
+      summary: List reports
+      tags: [Reports]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of reports
+
+    post:
+      summary: Generate report
+      tags: [Reports]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateReportRequest'
+      responses:
+        '202':
+          description: Report generation started
+
+  /reports/{id}:
+    get:
+      summary: Get report status
+      tags: [Reports]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Report details
+
+  /reports/{id}/download:
+    get:
+      summary: Download report
+      tags: [Reports]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Report file
+        '202':
+          description: Report still generating
+
+  # User Management
+  /users:
+    get:
+      summary: List users (Admin only)
+      tags: [Users]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of users
+
+  /users/{id}:
+    get:
+      summary: Get user by ID
+      tags: [Users]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: User details
+
+    patch:
+      summary: Update user
+      tags: [Users]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: User updated
+
+  # API Keys
+  /api-keys:
+    get:
+      summary: List API keys
+      tags: [API Keys]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: List of API keys
+
+    post:
+      summary: Create API key
+      tags: [API Keys]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAPIKeyRequest'
+      responses:
+        '201':
+          description: API key created
+
+  /api-keys/{id}/revoke:
+    post:
+      summary: Revoke API key
+      tags: [API Keys]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: API key revoked
+
+  # Webhook Endpoints
+  /webhooks/razorpay:
+    post:
+      summary: Razorpay webhook handler
+      tags: [Webhooks]
+      description: |
+        Receives webhook events from Razorpay.
+        - IP restricted to Razorpay servers
+        - Signature verification required
+      parameters:
+        - name: X-Razorpay-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event:
+                  type: string
+                payload:
+                  type: object
+      responses:
+        '200':
+          description: Webhook processed
+        '400':
+          description: Invalid signature
+        '403':
+          description: IP not allowed

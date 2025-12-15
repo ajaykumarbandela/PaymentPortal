@@ -1,0 +1,141 @@
+---
+# Redis Deployment
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  namespace: extrahand-payment
+  labels:
+    app: redis
+    tier: cache
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+        tier: cache
+    spec:
+      containers:
+      - name: redis
+        image: redis:7-alpine
+        ports:
+        - containerPort: 6379
+          name: redis
+        args:
+        - --requirepass
+        - $(REDIS_PASSWORD)
+        - --maxmemory
+        - 2gb
+        - --maxmemory-policy
+        - allkeys-lru
+        - --appendonly
+        - "yes"
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: redis-credentials
+              key: password
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        volumeMounts:
+        - name: redis-data
+          mountPath: /data
+        livenessProbe:
+          exec:
+            command:
+            - redis-cli
+            - ping
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command:
+            - redis-cli
+            - ping
+          initialDelaySeconds: 5
+          periodSeconds: 5
+  volumeClaimTemplates:
+  - metadata:
+      name: redis-data
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      storageClassName: "standard"
+      resources:
+        requests:
+          storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: extrahand-payment
+  labels:
+    app: redis
+spec:
+  type: ClusterIP
+  selector:
+    app: redis
+  ports:
+  - port: 6379
+    targetPort: 6379
+    protocol: TCP
+    name: redis
+---
+# Secrets for Redis and Database
+apiVersion: v1
+kind: Secret
+metadata:
+  name: redis-credentials
+  namespace: extrahand-payment
+type: Opaque
+stringData:
+  password: "CHANGE_ME_IN_PRODUCTION"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: db-credentials
+  namespace: extrahand-payment
+type: Opaque
+stringData:
+  database-url: "postgresql://user:password@host:5432/extrahand_payment?schema=public"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: jwt-secret
+  namespace: extrahand-payment
+type: Opaque
+stringData:
+  secret: "CHANGE_ME_IN_PRODUCTION_USE_STRONG_SECRET"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nextauth-secret
+  namespace: extrahand-payment
+type: Opaque
+stringData:
+  secret: "CHANGE_ME_IN_PRODUCTION_USE_STRONG_SECRET"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: razorpay-credentials
+  namespace: extrahand-payment
+type: Opaque
+stringData:
+  key-id: "YOUR_RAZORPAY_KEY_ID"
+  key-secret: "YOUR_RAZORPAY_KEY_SECRET"
+  webhook-secret: "YOUR_RAZORPAY_WEBHOOK_SECRET"

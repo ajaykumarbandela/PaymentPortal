@@ -1,0 +1,561 @@
+// Prisma Schema for ExtraHand Payment Admin Portal
+// Database: Neon PostgreSQL
+// All money values stored as Int (paise/smallest currency unit)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = "postgresql://extrahand_admin:secure_password@localhost:5432/extrahand_admin"
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+  EXPIRED
+}
+
+enum PaymentMethod {
+  CARD
+  UPI
+  NETBANKING
+  WALLET
+  EMI
+  PAYLATER
+}
+
+enum RefundStatus {
+  PENDING
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum SettlementStatus {
+  PENDING
+  PROCESSING
+  SETTLED
+  FAILED
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  WON
+  LOST
+  CLOSED
+}
+
+enum OrderStatus {
+  CREATED
+  PENDING_PAYMENT
+  PAID
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum WebhookEventType {
+  PAYMENT_AUTHORIZED
+  PAYMENT_CAPTURED
+  PAYMENT_FAILED
+  REFUND_PROCESSED
+  REFUND_FAILED
+  SETTLEMENT_PROCESSED
+  DISPUTE_CREATED
+  DISPUTE_WON
+  DISPUTE_LOST
+}
+
+enum WebhookStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+  RETRY
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  APPROVE
+  REJECT
+  REFUND
+  SETTLE
+  LOGIN
+  LOGOUT
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  FINANCE
+  OPERATIONS
+}
+
+// ============================================
+// CORE MODELS
+// ============================================
+
+model Customer {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  phone         String?
+  name          String?
+  metadata      Json?     @db.JsonB
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  orders        Order[]
+  payments      Payment[]
+  
+  @@index([email])
+  @@index([phone])
+  @@map("customers")
+}
+
+model Order {
+  id                String      @id @default(cuid())
+  orderId           String      @unique // External order ID
+  customerId        String
+  amountPaise       Int         // Total order amount in paise
+  currency          String      @default("INR")
+  status            OrderStatus @default(CREATED)
+  metadata          Json?       @db.JsonB
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  customer          Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  payments          Payment[]
+  orderItems        OrderItem[]
+
+  @@index([orderId])
+  @@index([customerId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id            String   @id @default(cuid())
+  orderId       String
+  name          String
+  description   String?
+  quantity      Int      @default(1)
+  pricePaise    Int      // Price per unit in paise
+  totalPaise    Int      // Total = quantity * pricePaise
+  metadata      Json?    @db.JsonB
+  createdAt     DateTime @default(now())
+
+  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+model Payment {
+  id                    String        @id @default(cuid())
+  paymentId             String        @unique // Internal payment ID
+  razorpayOrderId       String        @unique // Razorpay order_id
+  razorpayPaymentId     String?       @unique // Razorpay payment_id (after capture)
+  razorpaySignature     String?
+  
+  orderId               String
+  customerId            String
+  
+  amountPaise           Int           // Amount in paise
+  currency              String        @default("INR")
+  
+  status                PaymentStatus @default(PENDING)
+  method                PaymentMethod?
+  
+  capturedAt            DateTime?
+  failedAt              DateTime?
+  errorCode             String?
+  errorDescription      String?
+  
+  receiptId             String?
+  notes                 Json?         @db.JsonB
+  metadata              Json?         @db.JsonB
+  
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  order                 Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customer              Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  
+  refunds               Refund[]
+  paymentItems          PaymentItem[]
+  fees                  PaymentFee[]
+  gstTax                GstTax[]
+  settlements           SettlementItem[]
+
+  @@index([paymentId])
+  @@index([razorpayOrderId])
+  @@index([razorpayPaymentId])
+  @@index([orderId])
+  @@index([customerId])
+  @@index([status])
+  @@index([method])
+  @@index([createdAt])
+  @@index([capturedAt])
+  @@index([status, createdAt])
+  @@index([status, method, createdAt])
+  @@map("payments")
+}
+
+model PaymentItem {
+  id            String   @id @default(cuid())
+  paymentId     String
+  name          String
+  description   String?
+  quantity      Int      @default(1)
+  amountPaise   Int      // Amount in paise
+  createdAt     DateTime @default(now())
+
+  payment       Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@map("payment_items")
+}
+
+model PaymentFee {
+  id                String   @id @default(cuid())
+  paymentId         String
+  razorpayFeePaise  Int      // Razorpay fee in paise
+  gstPaise          Int      // GST on fee in paise
+  totalFeePaise     Int      // Total fee including GST
+  createdAt         DateTime @default(now())
+
+  payment           Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@map("payment_fees")
+}
+
+model GstTax {
+  id            String   @id @default(cuid())
+  paymentId     String
+  cgstPaise     Int      @default(0) // Central GST in paise
+  sgstPaise     Int      @default(0) // State GST in paise
+  igstPaise     Int      @default(0) // Integrated GST in paise
+  totalGstPaise Int      // Total GST
+  gstRate       Float    // GST percentage (e.g., 18.0)
+  createdAt     DateTime @default(now())
+
+  payment       Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@index([createdAt])
+  @@map("gst_tax")
+}
+
+model Refund {
+  id                    String        @id @default(cuid())
+  refundId              String        @unique // Internal refund ID
+  razorpayRefundId      String?       @unique // Razorpay refund_id
+  paymentId             String
+  
+  amountPaise           Int           // Refund amount in paise
+  currency              String        @default("INR")
+  
+  status                RefundStatus  @default(PENDING)
+  reason                String?
+  notes                 Json?         @db.JsonB
+  
+  initiatedBy           String?       // Admin user ID who initiated
+  approvedBy            String?       // Admin user ID who approved
+  rejectedBy            String?       // Admin user ID who rejected
+  rejectionReason       String?
+  
+  processedAt           DateTime?
+  failedAt              DateTime?
+  errorCode             String?
+  errorDescription      String?
+  
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  payment               Payment       @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  initiator             AdminUser?    @relation("RefundInitiator", fields: [initiatedBy], references: [id], onDelete: SetNull)
+  approver              AdminUser?    @relation("RefundApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+  rejecter              AdminUser?    @relation("RefundRejecter", fields: [rejectedBy], references: [id], onDelete: SetNull)
+
+  @@index([refundId])
+  @@index([razorpayRefundId])
+  @@index([paymentId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([status, createdAt])
+  @@map("refunds")
+}
+
+model Settlement {
+  id                    String            @id @default(cuid())
+  settlementId          String            @unique // Razorpay settlement_id
+  
+  amountPaise           Int               // Gross settlement amount in paise
+  feePaise              Int               // Total fees deducted in paise
+  taxPaise              Int               // Total tax in paise
+  netPaise              Int               // Net amount settled in paise
+  
+  currency              String            @default("INR")
+  status                SettlementStatus  @default(PENDING)
+  
+  settlementDate        DateTime?         // Date when settled by Razorpay
+  utr                   String?           // Unique Transaction Reference
+  
+  metadata              Json?             @db.JsonB
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  items                 SettlementItem[]
+
+  @@index([settlementId])
+  @@index([status])
+  @@index([settlementDate])
+  @@index([createdAt])
+  @@map("settlements")
+}
+
+model SettlementItem {
+  id            String      @id @default(cuid())
+  settlementId  String
+  paymentId     String
+  amountPaise   Int         // Amount in paise
+  feePaise      Int         // Fee in paise
+  taxPaise      Int         // Tax in paise
+  createdAt     DateTime    @default(now())
+
+  settlement    Settlement  @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  payment       Payment     @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([settlementId])
+  @@index([paymentId])
+  @@map("settlement_items")
+}
+
+model Payout {
+  id                String   @id @default(cuid())
+  payoutId          String   @unique
+  vendorId          String?  // External vendor/partner ID
+  vendorName        String?
+  
+  amountPaise       Int      // Payout amount in paise
+  currency          String   @default("INR")
+  
+  status            String   // PENDING, PROCESSING, COMPLETED, FAILED
+  
+  accountNumber     String?  // Last 4 digits only
+  ifscCode          String?
+  bankName          String?
+  
+  utr               String?  // Unique Transaction Reference
+  
+  initiatedAt       DateTime @default(now())
+  completedAt       DateTime?
+  failedAt          DateTime?
+  
+  errorCode         String?
+  errorDescription  String?
+  
+  metadata          Json?    @db.JsonB
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([payoutId])
+  @@index([status])
+  @@index([initiatedAt])
+  @@map("payouts")
+}
+
+model Dispute {
+  id                    String         @id @default(cuid())
+  disputeId             String         @unique // Razorpay dispute_id
+  paymentId             String
+  
+  amountPaise           Int            // Disputed amount in paise
+  amountDeductedPaise   Int            @default(0) // Amount deducted
+  
+  currency              String         @default("INR")
+  status                DisputeStatus  @default(OPEN)
+  
+  reason                String?
+  reasonCode            String?
+  
+  respondBy             DateTime?      // Deadline to respond
+  respondedAt           DateTime?
+  
+  evidenceUrls          String[]       // Array of document URLs
+  comments              String?
+  
+  wonAt                 DateTime?
+  lostAt                DateTime?
+  closedAt              DateTime?
+  
+  metadata              Json?          @db.JsonB
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([disputeId])
+  @@index([paymentId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("disputes")
+}
+
+// ============================================
+// WEBHOOK & EVENTS
+// ============================================
+
+model WebhookEvent {
+  id                String            @id @default(cuid())
+  eventId           String            @unique // Razorpay event ID
+  eventType         WebhookEventType
+  
+  payload           Json              @db.JsonB // Raw webhook payload
+  signature         String
+  
+  status            WebhookStatus     @default(PENDING)
+  processedAt       DateTime?
+  
+  attemptCount      Int               @default(0)
+  lastAttemptAt     DateTime?
+  
+  errorMessage      String?
+  
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@index([eventId])
+  @@index([eventType])
+  @@index([status])
+  @@index([createdAt])
+  @@index([status, eventType])
+  @@map("webhook_events")
+}
+
+// ============================================
+// IDEMPOTENCY
+// ============================================
+
+model IdempotencyKey {
+  id            String   @id @default(cuid())
+  key           String   @unique // Client-provided idempotency key
+  
+  requestPath   String   // API endpoint
+  requestMethod String   // HTTP method
+  requestBody   Json?    @db.JsonB
+  
+  responseCode  Int?
+  responseBody  Json?    @db.JsonB
+  
+  expiresAt     DateTime // 24 hours from creation
+  createdAt     DateTime @default(now())
+
+  @@index([key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+// ============================================
+// ADMIN & RBAC
+// ============================================
+
+model AdminUser {
+  id                String      @id @default(cuid())
+  email             String      @unique
+  passwordHash      String
+  
+  name              String
+  role              UserRole    @default(OPERATIONS)
+  
+  isActive          Boolean     @default(true)
+  lastLoginAt       DateTime?
+  
+  metadata          Json?       @db.JsonB
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  permissions       Permission[]
+  auditLogs         AuditLog[]
+  
+  refundsInitiated  Refund[]    @relation("RefundInitiator")
+  refundsApproved   Refund[]    @relation("RefundApprover")
+  refundsRejected   Refund[]    @relation("RefundRejecter")
+
+  @@index([email])
+  @@index([role])
+  @@index([isActive])
+  @@map("admin_users")
+}
+
+model Permission {
+  id            String    @id @default(cuid())
+  userId        String
+  resource      String    // e.g., "payments", "refunds", "settlements"
+  action        String    // e.g., "read", "write", "approve", "delete"
+  createdAt     DateTime  @default(now())
+
+  user          AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, resource, action])
+  @@index([userId])
+  @@index([resource])
+  @@map("permissions")
+}
+
+model AuditLog {
+  id            String      @id @default(cuid())
+  userId        String?
+  
+  action        AuditAction
+  resource      String      // Table/entity name
+  resourceId    String?     // Record ID
+  
+  changes       Json?       @db.JsonB // Before/after values
+  
+  ipAddress     String?
+  userAgent     String?
+  
+  createdAt     DateTime    @default(now())
+
+  user          AdminUser?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([resource])
+  @@index([createdAt])
+  @@index([resource, resourceId])
+  @@map("audit_logs")
+}
+
+// ============================================
+// VIEWS (Created via raw SQL in migrations)
+// ============================================
+
+// View: successful_payments
+// SELECT * FROM payments WHERE status = 'CAPTURED'
+
+// View: failed_payments
+// SELECT * FROM payments WHERE status = 'FAILED'
+
+// View: pending_refunds
+// SELECT * FROM refunds WHERE status IN ('PENDING', 'PENDING_APPROVAL')
+
+// View: daily_revenue
+// SELECT DATE(captured_at) as date, SUM(amount_paise) as total_paise
+// FROM payments WHERE status = 'CAPTURED' GROUP BY date
